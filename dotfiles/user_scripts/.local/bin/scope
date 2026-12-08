@@ -1,8 +1,9 @@
 #!/bin/bash
-
-# lf preview script for Ghostty terminal emulator on macOS
-# Supports image preview using Kitty graphics protocol
-# Place this script in ~/.config/lf/preview and make it executable
+# lf previewer: scope FILE [WIDTH HEIGHT X Y]
+#
+# Images are drawn with the Kitty graphics protocol (Rex, Ghostty) or chafa
+# sixels; other file types print a text summary. Must stay bash 3.2 compatible
+# (macOS /bin/bash).
 
 file="$1"
 width="${2:-80}"
@@ -10,128 +11,221 @@ height="${3:-20}"
 x="${4:-0}"
 y="${5:-0}"
 
-MAX_IMAGE_PREVIEW_SIZE=$((4 * 1024 * 1024))
+MAX_IMAGE_PREVIEW_DIMENSION=1024
+MAX_IMAGE_PREVIEW_BYTES=50000
 
+# --- helpers -----------------------------------------------------------------
 
-# kitty +kitten icat --clear --stdin no --transfer-mode memory </dev/null >/dev/tty
+have() { command -v "$1" >/dev/null 2>&1; }
+mime_type() { file -bL --mime-type "$1"; }
+is_tmux() { [[ -n "$TMUX" ]]; }
 
-# Function to check if we're running inside tmux
-is_tmux() {
-    [[ -n "$TMUX" ]]
+# Terminals that speak Kitty graphics but not Sixel.
+is_kitty_terminal() {
+    [[ -n "$REX_BLOCK" || "$TERM_PROGRAM" == [Rr][Ee][Xx] || "$TERM_PROGRAM" == ghostty ]]
 }
 
-# manually clear the image created by kitty
-if ! is_tmux; then
-  kitty +kitten icat --clear --stdin no --transfer-mode file </dev/null >/dev/tty
-fi
+# --- images ------------------------------------------------------------------
 
-# Function to display image using various protocols
-show_image() {
-    local image_path="$1"
-    local width="$2"
-    local height="$3"
-    
-    # Check if file exists and is readable
-    if [[ ! -r "$image_path" ]]; then
-        echo "Cannot read file: $image_path"
-        return 1
-    fi
+# Print the path of an image under MAX_IMAGE_PREVIEW_BYTES: the source itself
+# when already small, otherwise a JPEG cached under the source's MD5. The
+# versioned cache directory keeps these apart from older PNG caches.
+cached_image() (
+    local src="$1" bytes digest cache_dir out tmp dims largest=0 dimension quality
+    local resize=()
 
-    # Check image size
-    local file_size=$(stat -f "%z" "$image_path")
-    if [ $file_size -gt $MAX_IMAGE_PREVIEW_SIZE ]; then
-      echo "Image too large to preview (over 4MB)"
-      show_file_info "$image_path"
-      return 1
-    fi
-
-    # Method 1: Try using chafa for ASCII art representation
-    if command -v chafa >/dev/null 2>&1; then
-        chafa --format=sixels --size="${width}x${height}" --animate=off "$image_path" 2>/dev/null
+    bytes=$(wc -c < "$src") || return 1
+    if (( bytes < MAX_IMAGE_PREVIEW_BYTES )); then
+        printf '%s\n' "$src"
         return 0
     fi
-    
-    # Check if we're in tmux
-    if is_tmux; then
-        # tmux often doesn't forward graphics protocols properly
-        # Try a few approaches in order of preference
-        
-        if command -v catimg >/dev/null 2>&1; then
-          catimg -H $height "$1" | sed '$ d'
-          return 0
-        fi
-        
-        # Fallback: show image info for tmux
-        echo "Image preview in tmux (use 'o' to open in external viewer)"
-        show_file_info "$image_path"
+
+    if have md5; then
+        digest=$(md5 -q < "$src") || return 1
+    elif have md5sum; then
+        digest=$(md5sum < "$src") || return 1
+        digest=${digest%% *}
+    else
         return 1
-    else
-        # Not in tmux - use standard Kitty graphics protocol
-        if command -v kitty >/dev/null 2>&1; then
-            # Use kitty's icat if available
-            kitty +kitten icat --stdin=no --clear --transfer-mode=memory --place="${width}x${height}@${x}x${y}" "$1" </dev/null >/dev/tty
-        else
-            # Direct Kitty graphics protocol
-            local base64_data
-            base64_data=$(base64 < "$image_path" | tr -d '\n')
-            
-            # Send Kitty graphics protocol escape sequence
-            printf '\033_Ga=T,f=100,t=f,s=%d,v=%d;%s\033\\' "$width" "$height" "$base64_data"
+    fi
+    [[ "$digest" =~ ^[[:xdigit:]]{32}$ ]] || return 1
+
+    umask 077
+    cache_dir="/tmp/lf-scope-${UID}/v2-jpg-${MAX_IMAGE_PREVIEW_BYTES}-${MAX_IMAGE_PREVIEW_DIMENSION}"
+    out="$cache_dir/$digest.jpg"
+    mkdir -p -- "$cache_dir" || return 1
+    if [[ -s "$out" ]]; then
+        bytes=$(wc -c < "$out") || return 1
+        if (( bytes < MAX_IMAGE_PREVIEW_BYTES )); then
+            printf '%s\n' "$out"
+            return 0
         fi
     fi
+
+    dimension=$MAX_IMAGE_PREVIEW_DIMENSION
+    if have sips; then
+        dims=$(sips -g pixelWidth -g pixelHeight "$src" 2>/dev/null) || return 1
+        largest=$(printf '%s\n' "$dims" | awk '
+            /pixelWidth:|pixelHeight:/ { if ($2 > largest) largest = $2 }
+            END { print largest + 0 }')
+        (( largest > 0 )) || return 1
+        (( largest < dimension )) && dimension=$largest
+    elif ! have magick; then
+        return 1
+    fi
+
+    # Publish only complete previews; interrupted conversions leave no cache hit.
+    tmp=$(mktemp -d "$cache_dir/.preview.XXXXXX") || return 1
+    trap 'rm -rf -- "$tmp"' EXIT
+
+    # Lower the JPEG quality, then halve the dimensions, until the byte limit
+    # is met. Always encode from the source to avoid compounding JPEG loss.
+    while (( dimension >= 1 )); do
+        for quality in 80 60 40; do
+            if have sips; then
+                # sips -Z also enlarges, so resize only when shrinking.
+                resize=()
+                (( largest > dimension )) && resize=(-Z "$dimension")
+                sips "${resize[@]}" -s format jpeg -s formatOptions "$quality" \
+                    "$src" --out "$tmp/preview.jpg" >/dev/null 2>&1 || return 1
+            else
+                magick "${src}[0]" -auto-orient \
+                    -thumbnail "${dimension}x${dimension}>" -background white \
+                    -alpha remove -alpha off -strip -quality "$quality" \
+                    "$tmp/preview.jpg" 2>/dev/null || return 1
+            fi
+            bytes=$(wc -c < "$tmp/preview.jpg") || return 1
+            if (( bytes > 0 && bytes < MAX_IMAGE_PREVIEW_BYTES )); then
+                [[ "$(mime_type "$tmp/preview.jpg")" == image/jpeg ]] || return 1
+                mv -f -- "$tmp/preview.jpg" "$out" || return 1
+                printf '%s\n' "$out"
+                return 0
+            fi
+        done
+        dimension=$((dimension / 2))
+    done
+    return 1
+)
+
+# Draw an image at (x, y), WIDTH cells wide, writing straight to the terminal
+# because lf captures stdout.
+show_kitty_image() (
+    local png="$1" tmp chunk metadata result
+
+    # Kitty graphics accepts PNG (or raw pixels), so decode anything else to a
+    # throwaway PNG for transport.
+    if [[ "$(mime_type "$png")" != image/png ]]; then
+        tmp=$(mktemp -d) || return 1
+        trap 'rm -rf -- "$tmp"' EXIT
+        if have sips; then
+            sips -s format png "$1" --out "$tmp/transport.png" >/dev/null 2>&1 || return 1
+        elif have magick; then
+            magick "${1}[0]" "$tmp/transport.png" 2>/dev/null || return 1
+        else
+            return 1
+        fi
+        png="$tmp/transport.png"
+        [[ "$(mime_type "$png")" == image/png ]] || return 1
+    fi
+
+    # Payloads are chunked at 4096 bytes. q=2 suppresses replies, which lf
+    # would otherwise read as keystrokes. The cursor is saved and restored
+    # around placement; the terminal derives height from the aspect ratio.
+    set -o pipefail
+    {
+        printf '\0337\033[%d;%dH' "$((y + 1))" "$((x + 1))"
+        metadata="a=T,f=100,t=d,c=${width},C=1,q=2,"
+        base64 < "$png" | tr -d '\n' | fold -w 4096 | {
+            while IFS= read -r chunk || [[ -n "$chunk" ]]; do
+                printf '\033_G%sm=1;%s\033\\' "$metadata" "$chunk"
+                metadata="q=2,"
+            done
+            printf '\033_Gm=0,q=2;\033\\'
+        }
+        result=$?
+        printf '\0338'
+        return "$result"
+    } >/dev/tty
+)
+
+show_image() {
+    local preview
+
+    if [[ ! -r "$1" ]]; then
+        echo "Cannot read file: $1"
+        return 1
+    fi
+    if ! preview=$(cached_image "$1"); then
+        echo "Cannot create image preview (requires a supported image and sips or ImageMagick)"
+        return 1
+    fi
+
+    # Prefer Kitty graphics where Sixel is unsupported, then chafa sixels.
+    # tmux rarely forwards graphics, so it falls back to catimg or file info.
+    if ! is_tmux && is_kitty_terminal; then
+        show_kitty_image "$preview"
+    elif have chafa; then
+        chafa --format=sixels --size="${width}x${height}" --animate=off "$preview" 2>/dev/null
+    elif ! is_tmux; then
+        show_kitty_image "$preview"
+    elif have catimg; then
+        catimg -H "$height" "$preview" | sed '$ d'
+    else
+        echo "Image preview in tmux (use 'o' to open in external viewer)"
+        show_file_info "$1"
+    fi
 }
 
-# Function to show text file preview
+# --- other file types --------------------------------------------------------
+
 show_text() {
-    local file_path="$1"
-    local preview_height="$2"
-    
-    if command -v bat >/dev/null 2>&1; then
-        bat --color=always --style=plain --pager=never --line-range=":$preview_height" "$file_path" 2>/dev/null
+    if have bat; then
+        bat --color=always --style=plain --pager=never --line-range=":$height" "$1" 2>/dev/null
     else
-        head -n "$preview_height" "$file_path"
+        head -n "$height" "$1"
     fi
 }
 
-# Function to show directory contents
 show_directory() {
-    local dir_path="$1"
-    local preview_height="$2"
-    
-    if command -v exa >/dev/null 2>&1; then
-        exa -la --color=always "$dir_path" | head -n "$preview_height"
-    elif command -v ls >/dev/null 2>&1 && ls --version >/dev/null 2>&1; then
-        # GNU ls
-        ls -la --color=always "$dir_path" | head -n "$preview_height"
+    if have eza; then
+        eza -la --color=always "$1"
+    elif have exa; then
+        exa -la --color=always "$1"
+    elif ls --version >/dev/null 2>&1; then
+        ls -la --color=always "$1"      # GNU ls
     else
-        # BSD ls (default on macOS)
-        ls -laG "$dir_path" | head -n "$preview_height"
-    fi
+        ls -laG "$1"                    # BSD ls (macOS)
+    fi | head -n "$height"
 }
 
-# Function to show file info
 show_file_info() {
-    local file_path="$1"
-    
-    echo "File: $(basename "$file_path")"
-    echo "Path: $file_path"
-    echo "Size: $(du -h "$file_path" | cut -f1)"
-    echo "Type: $(file -b "$file_path")"
-    echo "Modified: $(stat -f "%Sm" "$file_path" 2>/dev/null || stat -c "%y" "$file_path" 2>/dev/null)"
-    echo "Permissions: $(stat -f "%Mp%Lp" "$file_path" 2>/dev/null || stat -c "%A" "$file_path" 2>/dev/null)"
+    echo "File: $(basename "$1")"
+    echo "Path: $1"
+    echo "Size: $(du -h "$1" | cut -f1)"
+    echo "Type: $(file -b "$1")"
+    echo "Modified: $(stat -f "%Sm" "$1" 2>/dev/null || stat -c "%y" "$1" 2>/dev/null)"
+    echo "Permissions: $(stat -f "%Mp%Lp" "$1" 2>/dev/null || stat -c "%A" "$1" 2>/dev/null)"
 }
 
+# --- main --------------------------------------------------------------------
 
-# Main logic
-case "$(file -bL --mime-type "$file")" in
+# Clear stale image previews (graphics go to the tty, bypassing lf).
+if ! is_tmux; then
+    { printf '\033_Ga=d,d=A,q=2;\033\\' >/dev/tty; } 2>/dev/null
+fi
+
+case "$(mime_type "$file")" in
     image/*)
-        show_image "$file" "$width" "$height"
+        show_image "$file"
+        # Graphics leave stdout empty; a non-zero exit tells lf not to cache
+        # that, so returning to this image redraws it.
+        exit 1
         ;;
     text/* | application/json | application/javascript | application/xml)
-        show_text "$file" "$height"
+        show_text "$file"
         ;;
     application/pdf)
-        if command -v pdftotext >/dev/null 2>&1; then
+        if have pdftotext; then
             pdftotext -l 10 -nopgbrk -q "$file" - | head -n "$height"
         else
             echo "PDF preview requires pdftotext (install poppler-utils)"
@@ -139,30 +233,29 @@ case "$(file -bL --mime-type "$file")" in
         fi
         ;;
     application/zip | application/x-rar-compressed | application/x-7z-compressed)
-        if command -v unzip >/dev/null 2>&1 && [[ "$file" == *.zip ]]; then
+        if have unzip && [[ "$file" == *.zip ]]; then
             unzip -l "$file" | head -n "$height"
-        elif command -v 7z >/dev/null 2>&1; then
+        elif have 7z; then
             7z l "$file" | head -n "$height"
         else
             show_file_info "$file"
         fi
         ;;
-    application/*tar|application/*zip*|application/zstd|application/*xz)
-        tar vvtf "$1" | "$PAGER"
+    application/*tar | application/*zip* | application/zstd | application/*xz)
+        tar tvf "$file" | head -n "$height"
         ;;
     video/* | audio/*)
-        if command -v ffprobe >/dev/null 2>&1; then
+        if have ffprobe; then
             ffprobe -v quiet -show_format -show_streams "$file" 2>/dev/null | head -n "$height"
         else
             echo "Media file preview requires ffprobe (install ffmpeg)"
             show_file_info "$file"
         fi
         ;;
+    inode/directory)
+        show_directory "$file"
+        ;;
     *)
-        if [[ -d "$file" ]]; then
-            show_directory "$file" "$height"
-        else
-            show_file_info "$file"
-        fi
+        show_file_info "$file"
         ;;
 esac
