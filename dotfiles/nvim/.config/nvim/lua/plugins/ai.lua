@@ -2,46 +2,47 @@
 return {
 	{
 		"folke/sidekick.nvim",
+		dependencies = { "gonstoll/sidekick-rex.nvim" },
 		opts = {
-			-- add any options here
 			cli = {
-				mux = { enabled = true },
+				mux = {
+					enabled = true,
+					-- inside Rex agents become Rex splits beside nvim; elsewhere tmux.
+					-- "rex" is only a valid backend once sidekick-rex is set up (in Rex)
+					backend = vim.env.REX_BLOCK and "rex" or "tmux",
+					create = "split",
+				},
 			},
 			nes = { enabled = false },
 		},
-    -- stylua: ignore
+		config = function(_, opts)
+			-- must come first: it registers the backend and lets sidekick accept "rex"
+			require("sidekick-rex").setup()
+			require("sidekick").setup(opts)
+		end,
+		-- stylua: ignore
 		keys = {
-			{
-				"<leader>aa",
-				function() require("sidekick.cli").toggle() end,
-				desc = "Sidekick Toggle CLI",
-			},
+			{ "<leader>aa", function() require("sidekick.cli").toggle() end, desc = "Sidekick Toggle CLI" },
 			{
 				"<leader>as",
-				function()
-				  require("sidekick.cli").select({ filter = { installed = true } })
-				end,
-				desc = "Select CLI",
+				function() require("sidekick.cli").select({ filter = { installed = true } }) end,
+				desc = "Sidekick Select CLI",
 			},
 			{
 				"<leader>at",
 				function()
-					local mode = vim.fn.mode()
-					if mode == "n" then
-						require("sidekick.cli").send({ msg = "{file}" })
-						return
-					end
-
-					require("sidekick.cli").send({ msg = "{this}" })
+					-- normal mode: the file; visual: the selection with its location
+					local msg = vim.fn.mode() == "n" and "{file}" or "{this}"
+					require("sidekick.cli").send({ msg = msg })
 				end,
 				mode = { "x", "n" },
-				desc = "Send This",
+				desc = "Sidekick Send This",
 			},
 			{
 				"<leader>av",
 				function() require("sidekick.cli").send({ msg = "{selection}" }) end,
 				mode = { "x" },
-				desc = "Send Visual Selection",
+				desc = "Sidekick Send Visual Selection",
 			},
 			{
 				"<leader>ap",
@@ -55,39 +56,10 @@ return {
 				mode = { "n", "x", "i", "t" },
 				desc = "Sidekick Switch Focus",
 			},
-			-- Example of a keybinding to open Claude directly
 			{
 				"<leader>ac",
-				function()
-				  require("sidekick.cli").toggle({ name = "claude", focus = true })
-				end,
+				function() require("sidekick.cli").toggle({ name = "claude", focus = true }) end,
 				desc = "Sidekick Toggle Claude",
-			},
-		},
-	},
-	{ -- Herdr backend for sidekick (local, see lua/util/sidekick_herdr.lua)
-		"sidekick-herdr",
-		virtual = true,
-		-- host only: over ssh (a remote machine in herdr) HC_TERMINAL_ID and `hc`
-		-- are there too, but the app isn't, so its panes can't be placed from
-		-- here. sidekick then keeps its default backend (tmux)
-		cond = vim.env.HC_TERMINAL_ID ~= nil
-			and vim.fn.executable("hc") == 1
-			and vim.fn.executable("herdr-app") == 1,
-		-- options: see `M.opts` in util/sidekick_herdr.lua
-		config = function(_, opts)
-			require("util.sidekick_herdr").setup(opts)
-		end,
-		-- only applied while this plugin is enabled: agents become herdr panes beside nvim
-		specs = {
-			{
-				"folke/sidekick.nvim",
-				dependencies = { "sidekick-herdr" },
-				opts = {
-					cli = {
-						mux = { backend = "herdr", create = "split" },
-					},
-				},
 			},
 		},
 	},
