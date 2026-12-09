@@ -78,7 +78,7 @@ HISTFILESIZE=2000
 shopt -s checkwinsize
 
 # Forwarded ssh agent: DevPod creates a new /tmp/auth-agent*/listener.sock per
-# ssh connection, so long-lived shells (tmux, Herdr) keep a dead path after a
+# ssh connection, so long-lived shells (tmux) keep a dead path after a
 # reconnect. Switch to the newest live socket whenever the current one is gone.
 __fix_ssh_agent() {
   [ -S "$SSH_AUTH_SOCK" ] && return

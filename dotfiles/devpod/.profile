@@ -2,7 +2,7 @@
 # bash skips this file if ~/.bash_profile or ~/.bash_login exists.
 #
 # Everything a shell needs (environment, mise, aliases, prompt) lives in
-# ~/.bashrc so non-login shells (Herdr panes, tmux windows) get it too.
+# ~/.bashrc so non-login shells (tmux windows) get it too.
 # Only put things here that should run once per login session.
 
 if [ -n "$BASH_VERSION" ]; then

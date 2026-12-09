@@ -23,39 +23,38 @@ return {
 			},
 		},
 	},
-	{ -- Rex/Herdr Navigation (local, see lua/util/mux_navigation.lua)
+	{ -- Rex Navigation (local, see lua/util/mux_navigation.lua)
 		"nvim-mux-navigation",
 		virtual = true,
 		cond = nav.enabled(),
-		init = nav.advertise,
 		keys = {
 			{
 				left,
 				function()
 					nav.navigate("h")
 				end,
-				desc = "Navigate left (nvim/rex/herdr)",
+				desc = "Navigate left (nvim/rex)",
 			},
 			{
 				down,
 				function()
 					nav.navigate("j")
 				end,
-				desc = "Navigate down (nvim/rex/herdr)",
+				desc = "Navigate down (nvim/rex)",
 			},
 			{
 				up,
 				function()
 					nav.navigate("k")
 				end,
-				desc = "Navigate up (nvim/rex/herdr)",
+				desc = "Navigate up (nvim/rex)",
 			},
 			{
 				right,
 				function()
 					nav.navigate("l")
 				end,
-				desc = "Navigate right (nvim/rex/herdr)",
+				desc = "Navigate right (nvim/rex)",
 			},
 		},
 	},
