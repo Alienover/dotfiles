@@ -79,7 +79,7 @@ function M.setup(opts)
 		run = function(ctx, args)
 			local label = args.label
 			if label == nil then
-				local view = rex.session.view({ session_id = ctx.session_id }) or {}
+				local view = rex.session.view({}) or {}
 				local answer, why, detail = rex.ui.pick({
 					title = "Rename session",
 					placeholder = view.label or "Session name",

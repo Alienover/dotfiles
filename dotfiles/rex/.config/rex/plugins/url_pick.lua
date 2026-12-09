@@ -3,7 +3,7 @@
 -- shown, as printed by `ls --hyperlink`, gh, delta, ...). Newest first.
 local M = {}
 
-local TERMINAL = "com.superlogical.terminal"
+local TERMINAL = require("utils").TERMINAL
 -- format and blob_read return at most this many bytes per reply
 local CHUNK = 983040
 
@@ -20,19 +20,7 @@ local function join(parts)
 	return parts[1] or ""
 end
 
-local function exists(path)
-	local f = io.open(path, "r")
-	if f == nil then
-		return false
-	end
-	f:close()
-	return true
-end
-
-local mac = exists("/usr/bin/open")
-
 local defaults = {
-	open = mac and { "open" } or { "xdg-open" },
 	-- Schemes of plain URLs to look for. OSC 8 links are kept whatever theirs.
 	schemes = { "http", "https", "file", "ftp", "ssh", "git", "git+ssh" },
 	limit = 500,
@@ -200,14 +188,13 @@ local function items(block_id, opts)
 end
 
 -- file://host/path from `ls --hyperlink` names this machine's host, which
--- `open` doesn't accept. Open it as file:///path.
+-- the opener may not accept. Open it as file:///path.
 local function localize(url)
 	return (url:gsub("^file://[^/]+/", "file:///"))
 end
 
 function M.setup(opts)
 	opts = opts or {}
-	opts.open = opts.open or defaults.open
 	opts.limit = opts.limit or defaults.limit
 	local schemes = {}
 	for _, s in ipairs(opts.schemes or defaults.schemes) do
@@ -236,15 +223,8 @@ function M.setup(opts)
 				return
 			end
 
-			local argv = { unpack(opts.open) }
-			table.insert(argv, localize(url))
-			local r, err = rex.exec(argv, { timeout = 5 })
-			if r == nil then
-				error(err, 0)
-			end
-			if not r.ok then
-				error(r.stderr ~= "" and r.stderr or (argv[1] .. " failed"), 0)
-			end
+			-- Opened by the app, on the machine the app runs on
+			rex.client.queue("client.url.open", { url = localize(url) })
 		end,
 	})
 end

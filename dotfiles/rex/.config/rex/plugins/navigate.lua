@@ -2,9 +2,9 @@
 -- `apps` is in the foreground the key goes through to it, so it can move
 -- within its own splits first (nvim calls `rex focus` at the edge, tmux uses
 -- vim-tmux-navigator).
-local M = {}
+local utils = require("utils")
 
-local TERMINAL = "com.superlogical.terminal"
+local M = {}
 
 local defaults = {
 	apps = { "nvim", "vim", "tmux" },
@@ -12,33 +12,20 @@ local defaults = {
 	modifier = "ctrl",
 }
 
-local function contains(list, value)
-	for _, v in ipairs(list) do
-		if v == value then
-			return true
-		end
-	end
-	return false
-end
-
-local function passthrough(ctx, apps)
-	local p = rex.block.call(TERMINAL, "process", { block_id = ctx.block_id })
-	local fg = p and p.foreground
-	return fg ~= nil and (contains(apps, fg.name) or contains(apps, fg.argv0))
-end
-
 function M.setup(opts)
 	opts = opts or {}
 	local apps = opts.apps or defaults.apps
 	local keys = opts.keys or defaults.keys
 	local modifier = opts.modifier or defaults.modifier
 
+	-- An action using rex.client.queue, not a function binding: see the note
+	-- on the prefix action in init.lua.
 	rex.action({
 		name = "navigate",
 		title = "Navigate Pane",
 		args = { direction = "string", key = "string" },
 		run = function(ctx, args)
-			if passthrough(ctx, apps) then
+			if utils.foreground_in(ctx, apps) then
 				rex.client.queue("pane.send_key", { key = args.key })
 			else
 				rex.client.queue("pane.focus", { direction = args.direction })

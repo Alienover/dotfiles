@@ -1,25 +1,4 @@
-local TERMINAL = "com.superlogical.terminal"
-
--- Whether the focused pane is running tmux in the foreground
-local function in_tmux(ctx)
-	local p = rex.block.call(TERMINAL, "process", { block_id = ctx.block_id })
-	local fg = p and p.foreground
-	return fg ~= nil and (fg.name == "tmux" or fg.argv0 == "tmux")
-end
-
--- Ctrl+B is a tmux-style prefix outside tmux. Inside tmux it goes straight
--- through, so tmux keeps its own prefix.
-rex.action({
-	name = "prefix",
-	title = "Ctrl-B Prefix",
-	run = function(ctx)
-		if in_tmux(ctx) then
-			rex.block.call(TERMINAL, "write", { block_id = ctx.block_id, data = "\2" })
-		else
-			rex.client.queue("client.mode.enter", { name = "prefix", once = true })
-		end
-	end,
-})
+local utils = require("utils")
 
 -- Go to the Nth tab of the current session. client.tab.goto counts tabs
 -- across every session, and the app keeps its own selected tab, so ask it
@@ -47,6 +26,22 @@ require("plugins.url_pick").setup()
 rex.bind("ctrl+shift+o", "url_open") -- like Alacritty's hints
 
 rex.mode("prefix", { exclusive = true })
+-- Ctrl+B is a tmux-style prefix outside tmux. Inside tmux it goes straight
+-- through, so tmux keeps its own prefix. This is an action, not a function
+-- binding, because rex.client.perform from a key function waits on the very
+-- client that is waiting on the key, and freezes the UI. rex.client.queue
+-- runs after the action returns.
+rex.action({
+	name = "prefix",
+	title = "Ctrl-B Prefix",
+	run = function(ctx)
+		if utils.foreground_in(ctx, { "tmux" }) then
+			rex.client.queue("pane.send_key", { key = "ctrl+b" })
+		else
+			rex.client.queue("client.mode.enter", { name = "prefix", once = true })
+		end
+	end,
+})
 rex.bind("ctrl+b", "prefix")
 rex.bind("prefix/ctrl+b", "pane.send_key", { key = "ctrl+b" })
 
