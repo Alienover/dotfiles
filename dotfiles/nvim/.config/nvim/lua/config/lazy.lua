@@ -44,14 +44,14 @@ if found then
 			rtp = {
 				-- disable some rtp plugins
 				disabled_plugins = {
+					"dir", -- oil.nvim owns directory buffers
 					"gzip",
 					-- "matchit",
 					-- "matchparen",
 					"netrwPlugin",
 					"tarPlugin",
-					"tohtml",
 					"tutor",
-					"zipPlugin",
+					"zip",
 				},
 			},
 		},

@@ -2,7 +2,9 @@
 return {
 	{
 		"stevearc/oil.nvim",
-		lazy = vim.fn.argc(-1) == 0, -- load oil early when opening a file from the cmdline
+		-- INFO: not lazy, so oil (and not Nvim's built-in `dir` browser) handles
+		-- every directory buffer, including a later `:edit <dir>`
+		lazy = false,
 		cmd = { "Oil" },
 		-- Optional dependencies
 		dependencies = { "nvim-mini/mini.icons" },

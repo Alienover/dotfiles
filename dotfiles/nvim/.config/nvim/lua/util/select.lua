@@ -30,9 +30,12 @@ function M.select(items, opts, on_choice)
 		opts.snacks = preset
 	end
 
-	if #items > 0 then
-		require("snacks.picker.select").select(items, opts, on_choice)
+	-- INFO: `on_choice` must always be called, callers wait on it
+	if #items == 0 then
+		return on_choice(nil)
 	end
+
+	require("snacks.picker.select").select(items, opts, on_choice)
 end
 
 return M

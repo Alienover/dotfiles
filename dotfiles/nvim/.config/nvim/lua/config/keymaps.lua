@@ -26,6 +26,15 @@ vim.keymap.set("n", "N", "Nzzzv")
 
 vim.keymap.set("n", "x", '"_x')
 
+-- `<C-l>` is taken by the tmux/Rex navigation, so the default `CTRL-L` (clear
+-- search highlight and multicursors, update diff, redraw) lives here instead
+vim.keymap.set("n", "<leader>l", function()
+	vim.cmd.nohlsearch()
+	vim.cmd.diffupdate()
+	vim.api.nvim_buf_clear_namespace(0, vim.api.nvim_create_namespace("nvim.multicursor"), 0, -1)
+	vim.cmd.redraw({ bang = true })
+end, { desc = "Clear highlights and multicursors" })
+
 -- Toggling file finder in smart mode with Snacks.picker
 vim.keymap.set("n", "<C-p>", Snacks.picker.smart)
 
