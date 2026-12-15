@@ -40,6 +40,7 @@ vim.opt.showcmd = false -- Show (partial) command in status line
 vim.opt.showmode = false -- Hide current mode on status line
 vim.opt.showmatch = true -- Briefly jump to matching bracket when inserting one
 vim.opt.scrolloff = 10 -- Minimal number of screen lines to keep above/below the cursor
+vim.opt.scrolloffpad = 1 -- Keep that `scrolloff` margin at the end of the file too
 vim.opt.pumheight = 15 -- Count for the items in the menu popup
 vim.opt.cmdheight = 0
 vim.opt.winborder = "rounded" -- Default border style for floating windows
